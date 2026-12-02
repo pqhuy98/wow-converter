@@ -27,7 +27,7 @@ Timers: `wow-converter-deploy.timer` (30s poll), `wow-hosting-maintenance.timer`
 ## Fresh VPS setup
 
 ```bash
-apt update && apt install -y git nginx certbot python3-certbot-nginx curl python3 make g++ golang-go
+apt update && apt install -y git nginx certbot python3-certbot-nginx curl python3 make g++ golang-go libvulkan1 mesa-vulkan-drivers
 curl -fsSL https://bun.sh/install | bash
 
 cd /root
@@ -69,5 +69,7 @@ Verify: `curl -sf http://127.0.0.1:3001/` and confirm `cascLoaded: true` from `c
 ## Troubleshooting
 
 **502 / not ready** — bundled CASC load may still be running; check `journalctl -u wow-converter`.
+
+**AI icon export fails** — the Linux Upscayl binary needs the Vulkan loader and a Vulkan device. On a headless Ubuntu VPS, `apt install libvulkan1 mesa-vulkan-drivers` provides Mesa's software device. Check the service journal for `Invalid GPU Device` and verify `test -x /root/wow-converter/dist-go/bin/upscayl/linux/upscayl-bin`.
 
 **Disk** — weekly `clean.sh` prunes `exported-assets`, `exported-assets-browse`, `recent-exports.json`, and `.cache/wow-export` (keeps `.cache/wow/casc`). When CASC finishes loading, raw file caches under `.cache/wow/data/<buildKey>` that have not been loaded or read for 14 days are removed. Other installs used inside that window stay. Maintenance/deploy wait up to **10 minutes** (`CASC_READY_WAIT_SECS`, default 600) for cold CASC load after restart.

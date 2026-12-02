@@ -30,7 +30,10 @@ cp -a resources "${DIST}/resources"
 
 [[ -f bin/azerothcore-world.sqlite ]] && cp bin/azerothcore-world.sqlite "${DIST}/bin/"
 [[ -d bin/blp-native ]] && cp -a bin/blp-native "${DIST}/bin/"
-[[ -d bin/upscayl ]] && cp -a bin/upscayl "${DIST}/bin/"
+if [[ -d bin/upscayl ]]; then
+  cp -a bin/upscayl "${DIST}/bin/"
+  chmod a+x "${DIST}/bin/upscayl/linux/upscayl-bin"
+fi
 
 ZIP="${ROOT}/wow-converter.zip"
 echo "Creating wow-converter.zip..."
