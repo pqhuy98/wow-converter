@@ -19,17 +19,17 @@ import (
 // CharacterMetaService resolves DB2-derived character metadata for /rest/charMeta.
 type CharacterMetaService struct{}
 
-type choiceMaterialRef struct {
-	ChrCustomizationMaterialID      int
-	RelatedChrCustomizationChoiceID int
+type choiceElementRef struct {
+	ID              int
+	RelatedChoiceID int
 }
 
 type characterLookups struct {
 	chrRaceXChrModelMap            map[int]map[int]int
 	chrModelIDToFileDataID         map[int]int
 	chrModelIDToTextureLayoutID    map[int]int
-	choiceToGeoset                 map[int][]int
-	choiceToChrCustMaterialID      map[int][]choiceMaterialRef
+	choiceToGeoset                 map[int][]choiceElementRef
+	choiceToChrCustMaterialID      map[int][]choiceElementRef
 	geosetMap                      map[int]int
 	chrCustMatMap                  map[int]character.ChrCustomizationMaterialEntry
 	chrModelTextureLayerMap        map[string]character.ChrModelTextureLayerRow
@@ -72,30 +72,21 @@ func (CharacterMetaService) GetCharacterMeta(ctx context.Context, params apicasc
 		return apicasc.CharacterMetaResponse{}, fmt.Errorf("no textureLayoutID for model")
 	}
 
-	choiceIDs := map[int]struct{}{}
-	allChoiceValues := make([]int, 0, len(params.Customizations))
+	choiceIDs := make(map[int]struct{}, len(params.Customizations))
 	for _, v := range params.Customizations {
-		id, _ := strconv.Atoi(fmt.Sprint(v))
-		choiceIDs[id] = struct{}{}
-		allChoiceValues = append(allChoiceValues, id)
+		choiceIDs[v] = struct{}{}
 	}
 
 	choices := map[string]character.ChoiceMeta{}
 	for choiceID := range choiceIDs {
-		geosets := make([]int, 0)
-		for _, chrCustGeoID := range lookups.choiceToGeoset[choiceID] {
-			if geosetID, ok := lookups.geosetMap[chrCustGeoID]; ok {
-				geosets = append(geosets, geosetID)
-			}
-		}
+		geosets := lookups.geosetsForChoice(choiceID, choiceIDs)
 
 		materials := make([]character.CharMetaChoiceMaterial, 0)
-		for _, chrCustMatID := range lookups.choiceToChrCustMaterialID[choiceID] {
-			if chrCustMatID.RelatedChrCustomizationChoiceID != 0 &&
-				!containsInt(allChoiceValues, chrCustMatID.RelatedChrCustomizationChoiceID) {
+		for _, material := range lookups.choiceToChrCustMaterialID[choiceID] {
+			if !material.matches(choiceIDs) {
 				continue
 			}
-			chrCustMat, ok := lookups.chrCustMatMap[chrCustMatID.ChrCustomizationMaterialID]
+			chrCustMat, ok := lookups.chrCustMatMap[material.ID]
 			if !ok {
 				continue
 			}
@@ -185,8 +176,8 @@ func initializeCharacterCaches(ctx context.Context) (*characterLookups, error) {
 			chrRaceXChrModelMap:            map[int]map[int]int{},
 			chrModelIDToFileDataID:         map[int]int{},
 			chrModelIDToTextureLayoutID:    map[int]int{},
-			choiceToGeoset:                 map[int][]int{},
-			choiceToChrCustMaterialID:      map[int][]choiceMaterialRef{},
+			choiceToGeoset:                 map[int][]choiceElementRef{},
+			choiceToChrCustMaterialID:      map[int][]choiceElementRef{},
 			geosetMap:                      map[int]int{},
 			chrCustMatMap:                  map[int]character.ChrCustomizationMaterialEntry{},
 			chrModelTextureLayerMap:        map[string]character.ChrModelTextureLayerRow{},
@@ -212,15 +203,12 @@ func initializeCharacterCaches(ctx context.Context) (*characterLookups, error) {
 
 		for _, row := range sortedDBRows(readers[2].GetAllRows()) {
 			choiceID := toInt(row["ChrCustomizationChoiceID"])
+			related := toInt(row["RelatedChrCustomizationChoiceID"])
 			if geosetID := toInt(row["ChrCustomizationGeosetID"]); geosetID != 0 {
-				lookups.choiceToGeoset[choiceID] = append(lookups.choiceToGeoset[choiceID], geosetID)
+				lookups.choiceToGeoset[choiceID] = append(lookups.choiceToGeoset[choiceID], choiceElementRef{ID: geosetID, RelatedChoiceID: related})
 			}
 			if matID := toInt(row["ChrCustomizationMaterialID"]); matID != 0 {
-				ref := choiceMaterialRef{
-					ChrCustomizationMaterialID:      matID,
-					RelatedChrCustomizationChoiceID: toInt(row["RelatedChrCustomizationChoiceID"]),
-				}
-				lookups.choiceToChrCustMaterialID[choiceID] = append(lookups.choiceToChrCustMaterialID[choiceID], ref)
+				lookups.choiceToChrCustMaterialID[choiceID] = append(lookups.choiceToChrCustMaterialID[choiceID], choiceElementRef{ID: matID, RelatedChoiceID: related})
 			}
 		}
 
@@ -235,7 +223,7 @@ func initializeCharacterCaches(ctx context.Context) (*characterLookups, error) {
 		for _, row := range sortedDBRows(readers[4].GetAllRows()) {
 			choiceID := toInt(row["ChrCustomizationChoiceID"])
 			if geosetID := toInt(row["ChrCustomizationGeosetID"]); geosetID != 0 {
-				lookups.choiceToGeoset[choiceID] = append(lookups.choiceToGeoset[choiceID], geosetID)
+				lookups.choiceToGeoset[choiceID] = append(lookups.choiceToGeoset[choiceID], choiceElementRef{ID: geosetID, RelatedChoiceID: toInt(row["RelatedChrCustomizationChoiceID"])})
 			}
 			id := toInt(row["ID"])
 			if _, ok := lookups.choiceToChrCustMaterialID[id]; !ok {
@@ -415,11 +403,17 @@ func sortedDBRowIDs(rows map[uint32]db.DB2Row) []uint32 {
 	return ids
 }
 
-func containsInt(slice []int, v int) bool {
-	for _, n := range slice {
-		if n == v {
-			return true
+func (l *characterLookups) geosetsForChoice(choiceID int, choices map[int]struct{}) []int {
+	geosets := make([]int, 0)
+	for _, ref := range l.choiceToGeoset[choiceID] {
+		if id, ok := l.geosetMap[ref.ID]; ok && ref.matches(choices) {
+			geosets = append(geosets, id)
 		}
 	}
-	return false
+	return geosets
+}
+
+func (r choiceElementRef) matches(choices map[int]struct{}) bool {
+	_, selected := choices[r.RelatedChoiceID]
+	return r.RelatedChoiceID == 0 || selected
 }

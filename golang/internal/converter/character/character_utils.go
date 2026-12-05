@@ -326,6 +326,24 @@ func ApplyReplaceableTextures(ctx *ExportContext, m *mdl.MDL, replaceable map[st
 			return err
 		}
 	}
+	// Dressing Room equipment can receive its final bitmap after M2 conversion.
+	alphaSources := make(map[string]texturesource.Source)
+	for id, rel := range cache {
+		source, ok := texturesource.Get(rel)
+		if !ok || source.Kind != texturesource.KindBLP || ctx.WowClient == nil {
+			continue
+		}
+		raw, err := ctx.WowClient.DownloadCascFile(ctx.Context(), id)
+		if err == nil && blp.HasBLP2Alpha(raw) {
+			alphaSources[filepath.ToSlash(rel)] = source
+		}
+	}
+	if err := ctx.Context().Err(); err != nil {
+		return err
+	}
+	directm2.UseOpaqueTextures(m, ctx.Config.AssetPrefix, alphaSources, func(rel string) {
+		ctx.AssetManager.AddPngTexture(rel, false)
+	})
 	return nil
 }
 

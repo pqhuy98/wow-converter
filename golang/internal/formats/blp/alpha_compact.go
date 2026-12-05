@@ -6,24 +6,24 @@ import (
 )
 
 const (
-	blp1AlphaBitsOffset = 8
-	blp1WidthOffset     = 12
-	blp1HeightOffset    = 16
-	blp1MipOffsetTable  = 28
-	blp1MipSizeTable    = 92
-	blp1MipSlots        = 16
-	blp1PaletteSize     = 256 * 4
+	blp1AlphaBitsOffset   = 8
+	blp1WidthOffset       = 12
+	blp1HeightOffset      = 16
+	blp1PictureTypeOffset = 20
+	blp1MipOffsetTable    = 28
+	blp1MipSizeTable      = 92
+	blp1MipSlots          = 16
+	blp1PaletteSize       = 256 * 4
 )
 
 type blp1Mip struct {
 	offset int
 	size   int
 	pixels int
-	alpha  []byte
 }
 
-// compactBLP1AlphaPlane reduces only paletted BLP1's separate 8-bit alpha
-// planes. Palette and index bytes are copied verbatim.
+// compactBLP1AlphaPlane writes a paletted picture type and drops unused alpha.
+// Keep meaningful alpha at 8 bits for readers that expect a byte per pixel.
 func compactBLP1AlphaPlane(data []byte, ignoreAlpha bool) ([]byte, error) {
 	if len(data) < 4 || string(data[:4]) != "BLP1" {
 		return data, nil
@@ -35,7 +35,8 @@ func compactBLP1AlphaPlane(data []byte, ignoreAlpha bool) ([]byte, error) {
 		return data, nil
 	}
 	inputAlphaBits := binary.LittleEndian.Uint32(data[blp1AlphaBitsOffset : blp1AlphaBitsOffset+4])
-	if inputAlphaBits == 0 && ignoreAlpha {
+	if inputAlphaBits == 0 {
+		binary.LittleEndian.PutUint32(data[blp1PictureTypeOffset:], 5)
 		return data, nil
 	}
 	if !ignoreAlpha && inputAlphaBits != 8 {
@@ -55,7 +56,7 @@ func compactBLP1AlphaPlane(data []byte, ignoreAlpha bool) ([]byte, error) {
 	}
 
 	mips := make([]blp1Mip, 0, blp1MipSlots)
-	var opaque, binaryAlpha, alpha4Bit = true, true, true
+	opaque := true
 	lastEnd := paletteEnd
 	terminated := false
 	ceilW, ceilH := int(width), int(height)
@@ -87,23 +88,16 @@ func compactBLP1AlphaPlane(data []byte, ignoreAlpha bool) ([]byte, error) {
 			pixels = ceilPixels
 		}
 		mipOffset, mipSize := int(offset), int(size)
-		var alpha []byte
-		if inputAlphaBits == 8 {
+		if inputAlphaBits == 8 && !ignoreAlpha && opaque {
 			alphaStart := mipOffset + pixels
-			alpha = data[alphaStart : alphaStart+pixels]
-			for _, a := range alpha {
+			for _, a := range data[alphaStart : alphaStart+pixels] {
 				if a != 255 {
 					opaque = false
-				}
-				if a != 0 && a != 255 {
-					binaryAlpha = false
-				}
-				if a%17 != 0 {
-					alpha4Bit = false
+					break
 				}
 			}
 		}
-		mips = append(mips, blp1Mip{offset: mipOffset, size: mipSize, pixels: pixels, alpha: alpha})
+		mips = append(mips, blp1Mip{offset: mipOffset, size: mipSize, pixels: pixels})
 		lastEnd = mipOffset + mipSize
 		ceilW, ceilH = max(1, (ceilW+1)/2), max(1, (ceilH+1)/2)
 		floorW, floorH = max(1, floorW/2), max(1, floorH/2)
@@ -112,68 +106,26 @@ func compactBLP1AlphaPlane(data []byte, ignoreAlpha bool) ([]byte, error) {
 		return nil, fmt.Errorf("paletted BLP1 has no mip levels")
 	}
 
-	alphaBits := uint32(8)
-	if ignoreAlpha {
-		alphaBits = 0
-	} else {
-		switch {
-		case opaque:
-			alphaBits = 0
-		case binaryAlpha:
-			alphaBits = 1
-		case alpha4Bit:
-			alphaBits = 4
-		}
-	}
-	if alphaBits == 8 {
+	if !ignoreAlpha && !opaque {
+		binary.LittleEndian.PutUint32(data[blp1PictureTypeOffset:], 4)
 		return data, nil
 	}
 
 	out := make([]byte, 0, len(data))
 	out = append(out, data[:paletteEnd]...)
-	binary.LittleEndian.PutUint32(out[blp1AlphaBitsOffset:blp1AlphaBitsOffset+4], alphaBits)
+	binary.LittleEndian.PutUint32(out[blp1AlphaBitsOffset:], 0)
+	binary.LittleEndian.PutUint32(out[blp1PictureTypeOffset:], 5)
 	cursor := paletteEnd
 	for level, mip := range mips {
 		out = append(out, data[cursor:mip.offset]...)
 		newOffset := len(out)
-		newAlpha := packBLP1Alpha(mip.alpha, alphaBits)
 		out = append(out, data[mip.offset:mip.offset+mip.pixels]...)
-		out = append(out, newAlpha...)
-		newSize := mip.pixels + len(newAlpha)
 		binary.LittleEndian.PutUint32(out[blp1MipOffsetTable+level*4:blp1MipOffsetTable+level*4+4], uint32(newOffset))
-		binary.LittleEndian.PutUint32(out[blp1MipSizeTable+level*4:blp1MipSizeTable+level*4+4], uint32(newSize))
+		binary.LittleEndian.PutUint32(out[blp1MipSizeTable+level*4:blp1MipSizeTable+level*4+4], uint32(mip.pixels))
 		cursor = mip.offset + mip.size
 	}
 	out = append(out, data[cursor:]...)
 	return out, nil
-}
-
-func packBLP1Alpha(alpha []byte, bits uint32) []byte {
-	switch bits {
-	case 0:
-		return nil
-	case 1:
-		packed := make([]byte, (len(alpha)+7)/8)
-		for i, a := range alpha {
-			if a == 255 {
-				packed[i/8] |= 1 << (i % 8)
-			}
-		}
-		return packed
-	case 4:
-		packed := make([]byte, (len(alpha)+1)/2)
-		for i, a := range alpha {
-			nibble := a / 17
-			if i%2 == 0 {
-				packed[i/2] = nibble
-			} else {
-				packed[i/2] |= nibble << 4
-			}
-		}
-		return packed
-	default:
-		return append([]byte(nil), alpha...)
-	}
 }
 
 func blp1AlphaPlaneBytes(pixels int, bits uint32) int {

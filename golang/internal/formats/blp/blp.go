@@ -37,6 +37,11 @@ type BLPImage struct {
 	rawData      []byte
 }
 
+// HasBLP2Alpha reports whether the WoW texture declares an alpha channel.
+func HasBLP2Alpha(data []byte) bool {
+	return len(data) >= 20 && string(data[:4]) == "BLP2" && data[9] != 0
+}
+
 // NewBLPImage parses a BLP2 file.
 func NewBLPImage(data *buffer.Buffer) (*BLPImage, error) {
 	img := &BLPImage{data: data}

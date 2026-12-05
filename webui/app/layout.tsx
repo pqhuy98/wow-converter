@@ -2,6 +2,7 @@ import './globals.css';
 
 import type { Metadata } from 'next';
 
+import { ExportDraftProvider } from '@/components/character-converter/export-draft';
 import SiteHeader from '@/components/common/site-header';
 import { ServerConfigProvider } from '@/components/server-config';
 import { ThemeProvider } from '@/components/theme-provider';
@@ -31,9 +32,11 @@ export default function RootLayout({
           <ServerConfigProvider>
             <WowConfigProvider>
               <SiteHeader />
-              <WowConfigGate>
-                {children}
-              </WowConfigGate>
+              <ExportDraftProvider>
+                <WowConfigGate>
+                  {children}
+                </WowConfigGate>
+              </ExportDraftProvider>
             </WowConfigProvider>
           </ServerConfigProvider>
         </ThemeProvider>

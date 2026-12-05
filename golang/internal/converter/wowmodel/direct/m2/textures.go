@@ -9,6 +9,9 @@ import (
 	"strings"
 
 	"github.com/pqhuy98/wow-converter/internal/converter/texturesource"
+	"github.com/pqhuy98/wow-converter/internal/formats/blp"
+	"github.com/pqhuy98/wow-converter/internal/formats/mdl"
+	"github.com/pqhuy98/wow-converter/internal/formats/mdl/components"
 	m2export "github.com/pqhuy98/wow-converter/internal/wow/export/m2"
 	"github.com/pqhuy98/wow-converter/internal/wow/export/writers"
 	"github.com/pqhuy98/wow-converter/internal/wow/formats/m2"
@@ -25,6 +28,7 @@ type DirectDataTexture struct {
 type ResolvedTextures struct {
 	ValidTextures textureManifest
 	MtlMaterials  []mtlMaterial
+	alphaSources  map[string]texturesource.Source
 }
 
 type mtlMaterial struct {
@@ -48,6 +52,7 @@ func virtualExportPath(exportRoot, file string) string {
 // ResolveTextures resolves M2 textures and registers texture sources.
 func ResolveTextures(ctx context.Context, loader *m2.Loader, variantTextures []int, replaceableTextures map[int]int, dataTextures map[int]DirectDataTexture, outDir, exportRoot string, getRaw func(context.Context, int) ([]byte, error), getName func(context.Context, int) (string, error)) (ResolvedTextures, error) {
 	valid := textureManifest{}
+	alphaSources := map[string]texturesource.Source{}
 	var mtlMaterials []mtlMaterial
 	addMaterial := func(name, file string) {
 		mtlMaterials = append(mtlMaterials, mtlMaterial{Name: name, MapKd: file})
@@ -60,7 +65,8 @@ func ResolveTextures(ctx context.Context, loader *m2.Loader, variantTextures []i
 		if texFileDataID == 0 {
 			return "", "", "", false
 		}
-		if _, err := getRaw(ctx, int(texFileDataID)); err != nil {
+		raw, err := getRaw(ctx, int(texFileDataID))
+		if err != nil {
 			log.Printf("Failed to resolve texture %d for M2: %v", texFileDataID, err)
 			return "", "", "", false
 		}
@@ -75,7 +81,11 @@ func ResolveTextures(ctx context.Context, loader *m2.Loader, variantTextures []i
 		}
 		texPath := virtualExportPath(exportRoot, fileName)
 		texFile := relPath(outDir, texPath)
-		register(texPath, texturesource.Source{Kind: texturesource.KindBLP, FileDataID: int(texFileDataID)})
+		source := texturesource.Source{Kind: texturesource.KindBLP, FileDataID: int(texFileDataID)}
+		register(texPath, source)
+		if blp.HasBLP2Alpha(raw) {
+			alphaSources[filepath.ToSlash(relPath(exportRoot, texPath))] = source
+		}
 		return matName, texFile, texPath, true
 	}
 
@@ -158,7 +168,63 @@ func ResolveTextures(ctx context.Context, loader *m2.Loader, variantTextures []i
 		}
 	}
 
-	return ResolvedTextures{ValidTextures: valid, MtlMaterials: mtlMaterials}, nil
+	return ResolvedTextures{ValidTextures: valid, MtlMaterials: mtlMaterials, alphaSources: alphaSources}, nil
+}
+
+// UseOpaqueTextures gives opaque M2 layers independent copies of alpha-bearing
+// textures so their RGB survives quantization and alpha-aware preview tools.
+func UseOpaqueTextures(m *mdl.MDL, assetPrefix string, sources map[string]texturesource.Source, registerPath func(string)) {
+	if len(sources) == 0 {
+		return
+	}
+	variants := map[*components.Texture]*components.Texture{}
+	opaqueTexture := func(texture *components.Texture) *components.Texture {
+		if texture == nil || texture.ReplaceableID != nil {
+			return texture
+		}
+		if variant := variants[texture]; variant != nil {
+			return variant
+		}
+		source, ok := sources[filepath.ToSlash(texture.WowData.PngPath)]
+		if !ok {
+			return texture
+		}
+		// The same WoW bitmap may also be sampled by a layer that uses its alpha.
+		rel := filepath.ToSlash(filepath.Join("opaque", texture.WowData.PngPath))
+		source.Opaque = true
+		texturesource.Register(rel, source)
+		registerPath(rel)
+		variant := *texture
+		variant.Image = filepath.ToSlash(filepath.Join(assetPrefix, writers.ReplaceExtension(rel, ".blp")))
+		variant.WowData.PngPath = rel
+		variants[texture] = &variant
+		m.Textures = append(m.Textures, &variant)
+		return &variant
+	}
+	for _, material := range m.Materials {
+		for i := range material.Layers {
+			layer := &material.Layers[i]
+			if layer.FilterMode != components.BlendNone {
+				continue
+			}
+			layer.Texture = opaqueTexture(layer.Texture)
+			if track := layer.TextureIDAnim; track != nil {
+				remapped := *track
+				remapped.KeyFrames = make(map[int]any, len(track.KeyFrames))
+				for _, frame := range components.SortedKeyInts(track.KeyFrames) {
+					value := track.KeyFrames[frame]
+					if texture, ok := value.(*components.Texture); ok {
+						value = opaqueTexture(texture)
+					}
+					remapped.KeyFrames[frame] = value
+				}
+				layer.TextureIDAnim = &remapped
+			}
+		}
+	}
+	if len(variants) > 0 {
+		m.UpdateIDs()
+	}
 }
 
 // VariantTextureForType maps creature skin slots to modern and legacy M2 types.

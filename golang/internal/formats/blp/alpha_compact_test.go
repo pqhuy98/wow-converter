@@ -18,14 +18,14 @@ func TestCompactBLP1AlphaPlanePreservesEveryMip(t *testing.T) {
 		alpha func(level, index int) byte
 	}{
 		{name: "opaque", want: 0, alpha: func(_, _ int) byte { return 255 }},
-		{name: "binary", want: 1, alpha: func(_, i int) byte {
+		{name: "binary", want: 8, alpha: func(_, i int) byte {
 			if i%2 == 0 {
 				return 0
 			}
 			return 255
 		}},
-		{name: "fully transparent", want: 1, alpha: func(_, _ int) byte { return 0 }},
-		{name: "four bit", want: 4, alpha: func(_, i int) byte { return byte(i%16) * 17 }},
+		{name: "fully transparent", want: 8, alpha: func(_, _ int) byte { return 0 }},
+		{name: "four bit values", want: 8, alpha: func(_, i int) byte { return byte(i%16) * 17 }},
 		{name: "eight bit", want: 8, alpha: func(_, i int) byte { return []byte{0, 64, 128, 255}[i%4] }},
 	}
 	for _, tt := range tests {
@@ -37,6 +37,13 @@ func TestCompactBLP1AlphaPlanePreservesEveryMip(t *testing.T) {
 			}
 			if got := binary.LittleEndian.Uint32(compacted[blp1AlphaBitsOffset:]); got != tt.want {
 				t.Fatalf("alphaBits = %d, want %d", got, tt.want)
+			}
+			wantPictureType := uint32(4)
+			if tt.want == 0 {
+				wantPictureType = 5
+			}
+			if got := binary.LittleEndian.Uint32(compacted[blp1PictureTypeOffset:]); got != wantPictureType {
+				t.Fatalf("pictureType = %d, want %d", got, wantPictureType)
 			}
 			if !bytes.Equal(original[blp1HeaderSize:blp1HeaderSize+blp1PaletteSize], compacted[blp1HeaderSize:blp1HeaderSize+blp1PaletteSize]) {
 				t.Fatal("palette bytes changed")
@@ -63,18 +70,8 @@ func TestCompactBLP1AlphaPlanePreservesEveryMip(t *testing.T) {
 				}
 				pixels := len(before)
 				newSize := binary.LittleEndian.Uint32(compacted[blp1MipSizeTable+level*4:])
-				if tt.want != 8 {
-					planeBytes := 0
-					switch tt.want {
-					case 0:
-					case 1:
-						planeBytes = (pixels + 7) / 8
-					case 4:
-						planeBytes = (pixels + 1) / 2
-					}
-					if int(newSize) != pixels+planeBytes {
-						t.Fatalf("mip %d payload size = %d, want %d", level, newSize, pixels+planeBytes)
-					}
+				if want := pixels * (1 + int(tt.want)/8); int(newSize) != want {
+					t.Fatalf("mip %d payload size = %d, want %d", level, newSize, want)
 				}
 			}
 		})

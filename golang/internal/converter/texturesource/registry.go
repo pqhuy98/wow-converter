@@ -19,8 +19,8 @@ type Source struct {
 	Kind       Kind
 	FileDataID int
 	PNG        []byte
-	// Opaque forces alpha to 255 before BLP1 quantization. Set for WMO
-	// materials whose blend mode does not use texture alpha.
+	// Opaque forces alpha to 255 before BLP1 quantization for materials that
+	// use the bitmap's RGB independently of its alpha channel.
 	Opaque bool
 	// PreserveAlpha keeps intentionally empty shader output transparent.
 	PreserveAlpha bool

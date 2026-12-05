@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -32,6 +32,11 @@ export function RefInput({
     local: value.type === 'local' ? value : { type: 'local', value: '' },
     displayID: value.type === 'displayID' ? value : { type: 'displayID', value: '' },
   });
+  const { type: committedType, value: committedValue } = value;
+  useEffect(() => {
+    setCurrentValues((previous) => previous[committedType].value === committedValue
+      ? previous : { ...previous, [committedType]: { type: committedType, value: committedValue } });
+  }, [committedType, committedValue]);
 
   const [clientValidationResult, setClientValidationResult] = useState<{ ok: boolean, error: string | null } | null>(null);
   const [serverValidationResult, setServerValidationResult] = useState<{ ok: boolean, similarFiles: string[], error: string | null } | null>(null);
@@ -48,9 +53,10 @@ export function RefInput({
     }
     setClientValidationResult({ ok: true, error: null });
     return true;
-  }, []);
+  }, [category, onChange]);
 
-  const fullValidAndFix = useCallback((value: RefSchema) => {
+  const fullValidAndFix = useCallback((input: RefSchema) => {
+    const value = { ...input };
     if (!clientValidation(value, true)) return;
     const isEmptyMount = (value.value === '' && category === 'mount');
     if (value.type === 'local' && !isEmptyMount) {
@@ -60,7 +66,7 @@ export function RefInput({
     } else {
       setServerValidationResult({ ok: true, similarFiles: [], error: null });
     }
-  }, []);
+  }, [category, clientValidation]);
 
   const localFileNotFound = serverValidationResult && value.type === 'local' && !serverValidationResult.ok;
   const otherSkins = serverValidationResult?.similarFiles.filter((file) => file !== currentValues.local.value) ?? [];
@@ -159,9 +165,6 @@ export function RefInput({
                   {serverValidationResult.similarFiles.filter((file) => file !== currentValues.local.value).map((file) => <li key={file}
                       onClick={() => {
                         const newValue = { ...value, value: file.replaceAll('"', '') };
-                        setCurrentValues((prev) => ({ ...prev, [value.type]: newValue }));
-                        onChange(newValue);
-                        clientValidation(newValue, true);
                         fullValidAndFix(newValue);
                       }}
                       className="text-blue-500 cursor-pointer hover:underline">

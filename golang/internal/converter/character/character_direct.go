@@ -132,7 +132,8 @@ func buildCharacterGeosetMask(skin *m2.Skin, choices map[int]parsedChoiceMeta, b
 		}
 	}
 	for _, geosetID := range body.GeosetIDs {
-		turnOn(geosetID, true)
+		// A default tabard can use both its upper and lower body sections.
+		turnOn(geosetID, geosetID != 1202 || !containsInt(body.GeosetIDs, 1201))
 	}
 	hideSet := map[int]struct{}{}
 	for _, id := range hide {

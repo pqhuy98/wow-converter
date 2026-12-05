@@ -114,7 +114,8 @@ func isWeaponEquipmentSlot(slot EquipmentSlotData) bool {
 // GetGeosetIdsFromEquipments derives geoset ids from equipped items.
 func GetGeosetIdsFromEquipments(equipments []EquipmentSlotData, chosenEquipments ...[]EquipmentSlotData) (geosetIDs, hideGeosetIDs []int) {
 	chosen := equipments
-	if len(chosenEquipments) > 0 && chosenEquipments[0] != nil {
+	collection := len(chosenEquipments) > 0 && chosenEquipments[0] != nil
+	if collection {
 		chosen = chosenEquipments[0]
 	}
 
@@ -236,6 +237,19 @@ func GetGeosetIdsFromEquipments(equipments []EquipmentSlotData, chosenEquipments
 		removeGroup(11, true)
 		removeGroup(13, true)
 		addGeoset(legs, 13, 2)
+	}
+	if !collection && tabard != nil {
+		// Tabards switch the base torso underneath them. Collection meshes
+		// still use the geoset selected by their own item offsets.
+		if tabard.Data.Flags&(1<<20) == 0 {
+			removeGroup(22, false)
+			geosetIDs = append(geosetIDs, 2202)
+		}
+		tabardGroups := tabard.Data.ZamGeosetGroup
+		if !hasChestTrouser && !hasLegsTrouser && (len(tabardGroups) == 0 || tabardGroups[0] == 0) {
+			removeGroup(12, false)
+			geosetIDs = append(geosetIDs, 1201, 1202)
+		}
 	}
 	return geosetIDs, hideGeosetIDs
 }

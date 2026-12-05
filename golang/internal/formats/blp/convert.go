@@ -27,9 +27,8 @@ type EncodeInput struct {
 	PNG      []byte
 	BLP2     []byte
 	ResizeTo *Size
-	// Opaque keeps RGB on pixels whose source alpha is 0. WMO blend mode 0
-	// stores the albedo that way; the quantizer otherwise builds its palette
-	// only from visible pixels and the surface goes black.
+	// Opaque keeps RGB on pixels whose source alpha is 0. Opaque M2 and WMO
+	// layers still use those colors, which alpha-weighted quantization can lose.
 	Opaque        bool
 	PreserveAlpha bool
 	IgnoreAlpha   bool

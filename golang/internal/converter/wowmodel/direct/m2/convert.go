@@ -213,6 +213,7 @@ func ConvertM2ToMdl(ctx context.Context, cfg config.Config, src FileSource, opts
 	if err := orientM2ParticleHeads(ctx, cfg, &result, loader, m2BakeTextureLoader(ctx, cfg, src, loader, resolved)); err != nil {
 		return ConvertResult{}, err
 	}
+	UseOpaqueTextures(result.MDL, cfg.AssetPrefix, resolved.alphaSources, func(path string) { result.TexturePaths[path] = struct{}{} })
 	return result, nil
 }
 

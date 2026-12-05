@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { Character } from '@/lib/models/export-character.model';
+import { Character, RefSchema } from '@/lib/models/export-character.model';
 
 import { BasicCharacterConfig } from '../common/basic-character-config';
 import { TooltipHelp } from '../common/tooltip-help';
@@ -50,11 +50,11 @@ const tooltips = {
 export function CharacterConfig({
   character,
   setCharacter,
-  clearOutputFileName,
+  changeBase,
 }: {
   character: Character
   setCharacter: React.Dispatch<React.SetStateAction<Character>>
-  clearOutputFileName?: () => void
+  changeBase: (base: RefSchema) => void
 }) {
   return <Card>
     <CardHeader className="pb-4">
@@ -67,18 +67,7 @@ export function CharacterConfig({
     <CardContent className="space-y-4">
       <RefInput
         value={character.base}
-        onChange={(base) => {
-          setCharacter((prev) => {
-            let attachItems = prev.attachItems;
-            if (prev.base.type === 'wowhead' && base.type === 'wowhead') {
-              if (!prev.base.value.includes('dressing-room') && base.value.includes('dressing-room')) {
-                clearOutputFileName?.();
-                attachItems = {};
-              }
-            }
-            return { ...prev, base, attachItems };
-          });
-        }}
+        onChange={changeBase}
         label="Base Model"
         tooltip={tooltips.baseModel}
         category="npc"

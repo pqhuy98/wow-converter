@@ -6,8 +6,40 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/pqhuy98/wow-converter/internal/converter/texturesource"
+	"github.com/pqhuy98/wow-converter/internal/formats/mdl"
+	"github.com/pqhuy98/wow-converter/internal/formats/mdl/components"
 	"github.com/pqhuy98/wow-converter/internal/wow/formats/m2"
 )
+
+func TestOpaqueM2LayersUseSeparateTexture(t *testing.T) {
+	const path = "item/test/armor.png"
+	texture := &components.Texture{Image: "wow/item/test/armor.blp", WrapWidth: true, WowData: components.TextureWowData{PngPath: path}}
+	track := &components.Animation{KeyFrames: map[int]any{0: texture}}
+	material := &components.Material{Layers: []components.Layer{
+		{FilterMode: components.BlendNone, Texture: texture},
+		{FilterMode: components.BlendNone, TextureIDAnim: track},
+		{FilterMode: components.BlendTransparent, Texture: texture, TextureIDAnim: track},
+	}}
+	result := ConvertResult{MDL: &mdl.MDL{Materials: []*components.Material{material}, Textures: []*components.Texture{texture}}, TexturePaths: map[string]struct{}{path: {}}}
+	source := texturesource.Source{Kind: texturesource.KindBLP, FileDataID: 42}
+	UseOpaqueTextures(result.MDL, "wow", map[string]texturesource.Source{path: source}, func(rel string) { result.TexturePaths[rel] = struct{}{} })
+	const opaquePath = "opaque/" + path
+	t.Cleanup(func() { texturesource.Unregister(opaquePath) })
+	opaque := material.Layers[0].Texture
+	if opaque == texture || opaque.ID != 1 || !opaque.WrapWidth || opaque.Image != "wow/opaque/item/test/armor.blp" || opaque.WowData.PngPath != opaquePath {
+		t.Fatalf("opaque layer texture = %+v", opaque)
+	}
+	if material.Layers[1].TextureIDAnim.KeyFrames[0] != opaque || material.Layers[2].TextureIDAnim.KeyFrames[0] != texture || material.Layers[2].Texture != texture {
+		t.Fatal("animated or alpha-tested layer points at the wrong texture")
+	}
+	if variant, ok := texturesource.Get(opaquePath); !ok || !variant.Opaque || variant.FileDataID != source.FileDataID {
+		t.Fatalf("opaque texture source = %+v", variant)
+	}
+	if _, ok := result.TexturePaths[opaquePath]; !ok {
+		t.Fatal("opaque variant missing from the export")
+	}
+}
 
 func TestResolveTexturesUsesTypedOverridesBeforePositionalVariants(t *testing.T) {
 	loader := &m2.Loader{

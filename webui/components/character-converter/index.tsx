@@ -4,12 +4,13 @@ import { downloadAssetsZip } from '@api/download';
 import _ from 'lodash';
 import { Download } from 'lucide-react';
 import {
-  useCallback, useEffect, useRef, useState,
+  useEffect, useRef, useState,
 } from 'react';
 
 import { ReportForm } from '@/components/bug-reports/report-form';
 import { AttachItems } from '@/components/character-converter/attach-items';
 import { CharacterConfig } from '@/components/character-converter/character-config';
+import { defaultAttachmentURL, useExportDraft } from '@/components/character-converter/export-draft';
 import { ExportSection } from '@/components/character-converter/export-section';
 import { isLocalRef, validateRef } from '@/components/character-converter/ref-input';
 import { SequenceEditButton, SequencePanel } from '@/components/character-converter/sequence-panel';
@@ -24,7 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   allAttachments,
-  AnimationEdits, AttachItem, Character, defaultTextureBakingForm, ExportRequest, JobStatus, ModelFormat, ModelFormatVersion, Optimization, RefSchema,
+  AnimationEdits, AttachItem, defaultTextureBakingForm, ExportRequest, JobStatus,
   toTextureBakingRequest,
 } from '@/lib/models/export-character.model';
 
@@ -47,50 +48,12 @@ function formatFileSize(size: number): string {
   return `${(size / MAX_MB).toFixed(2)}GB`;
 }
 
-const defaultCharacter = {
-  base: { type: 'wowhead', value: 'https://www.wowhead.com/wotlk/npc=36597/the-lich-king' },
-  size: 'hero',
-  attackTag: 'Auto',
-  inGameMovespeed: 270,
-  attachItems: {
-    1: {
-      path: { type: 'wowhead', value: 'https://www.wowhead.com/classic/item=231885/frostmourne' },
-    },
-  },
-  portraitCameraSequenceName: 'Stand',
-} as const;
-
 export function CharacterConverter() {
   const serverConfig = useServerConfig();
-  const [character, setCharacter] = useState<Character>(_.cloneDeep(defaultCharacter));
-
-  // Guess output file name from base model value
-  const [outputFileName, setOutputFileName] = useState(guessOutputFileWowhead(character.base.value) ?? '');
-  useEffect(() => {
-    const guessed = guessOutputFile(character.base);
-    if (guessed) {
-      setOutputFileName(guessed);
-    }
-  }, [character.base.value]);
-
-  const [format, setFormat] = useState<ModelFormat>('mdx');
-  const [formatVersion, setFormatVersion] = useState<ModelFormatVersion>('1000');
-  const [optimization, setOptimization] = useState<Optimization>({
-    freezeHead: true,
-    sortSequences: true,
-    allMaterialsUnshaded: false,
-    removeUnusedVertices: true,
-    removeUnusedNodes: true,
-    removeUnusedMaterialsTextures: true,
-    maxTextureSize: serverConfig.isClassic ? '512' : undefined,
-  });
-  const [textureBaking, setTextureBaking] = useState(defaultTextureBakingForm);
-
-  useEffect(() => {
-    if (serverConfig.isClassic && !optimization.maxTextureSize) {
-      setOptimization({ ...optimization, maxTextureSize: '512' });
-    }
-  }, [serverConfig.isClassic]);
+  const {
+    character, setCharacter, changeBase, outputFileName, setOutputFileName, format, setFormat,
+    formatVersion, setFormatVersion, optimization, setOptimization, textureBaking, setTextureBaking,
+  } = useExportDraft();
 
   // Job/queue tracking
   const [jobStatus, setJobStatus] = useState<JobStatus | undefined>(undefined);
@@ -144,7 +107,7 @@ export function CharacterConverter() {
           path: {
             type: 'wowhead',
             value: Object.keys(prev.attachItems || {}).length === 0
-              ? defaultCharacter.attachItems[1].path.value
+              ? defaultAttachmentURL
               : '',
           },
         },
@@ -166,7 +129,7 @@ export function CharacterConverter() {
     },
   }));
 
-  const checkExportValid = useCallback(() => {
+  const checkExportValid = ({ character, outputFileName }: ExportRequest) => {
     // Check base model
     if (validateRef(character.base, 'npc', true)) return 'Invalid base model';
 
@@ -181,10 +144,10 @@ export function CharacterConverter() {
     }
 
     return null;
-  }, [character, outputFileName]);
+  };
 
   const makeExportRequest = (): ExportRequest => ({
-    character: { ...character, attackTag: character.attackTag ?? '', sequenceSelection: undefined },
+    character: { ..._.cloneDeep(character), attackTag: character.attackTag ?? '', sequenceSelection: undefined },
     outputFileName,
     optimization,
     textureBaking: toTextureBakingRequest(textureBaking),
@@ -192,12 +155,7 @@ export function CharacterConverter() {
     formatVersion,
   });
 
-  const handleExport = async (override?: ExportRequest, animationOnly = false): Promise<boolean> => {
-    const error = override ? null : checkExportValid();
-    if (error) {
-      alert(error);
-      return false;
-    }
+  const handleExport = async (request: ExportRequest, animationOnly = false): Promise<boolean> => {
     setProgressInViewer(animationOnly);
     if (!animationOnly) setSequenceRequest(undefined);
     setJobStatus({
@@ -208,9 +166,6 @@ export function CharacterConverter() {
     });
 
     try {
-      // Prepare request
-      const request = override ?? makeExportRequest();
-
       const response = await fetch('/api/export/character', {
         method: 'POST',
         headers: {
@@ -247,12 +202,12 @@ export function CharacterConverter() {
   };
 
   const requestExport = async () => {
-    const error = checkExportValid();
+    const request = makeExportRequest();
+    const error = checkExportValid(request);
     if (error) { alert(error); return; }
     const previous = completedJob?.result?.reportMetadata;
     const edits = animationEdits ?? { selection: previous?.request.character.sequenceSelection, renames: previous?.request.animationRenames ?? [] };
-    const request = makeExportRequest();
-    if (previous?.buildKey === serverConfig.buildKey && _.isEqual(previous.request.character.base, character.base) && (edits.selection || edits.renames.length)) {
+    if (previous?.buildKey === serverConfig.buildKey && _.isEqual(previous.request.character.base, request.character.base) && (edits.selection || edits.renames.length)) {
       setPendingExport({ request, edits });
       return;
     }
@@ -380,7 +335,7 @@ export function CharacterConverter() {
           <CharacterConfig
             character={character}
             setCharacter={setCharacter}
-            clearOutputFileName={() => setOutputFileName('')}
+            changeBase={changeBase}
           />
           <AttachItems
             character={character}
@@ -598,46 +553,9 @@ export function CharacterConverter() {
   );
 }
 
-function guessOutputFile(ref: RefSchema) {
-  if (ref.type === 'wowhead') {
-    return guessOutputFileWowhead(ref.value);
-  }
-  if (ref.type === 'local') {
-    return guessOutputFileLocalPath(ref.value);
-  }
-  if (ref.type === 'displayID') {
-    return guessOutputFileDisplayId(Number(ref.value));
-  }
-  return undefined;
-}
-
 function samePreviewContext(request: ExportRequest, completed?: ExportRequest): boolean {
   if (!completed) return false;
   const { sequenceSelection: _selection, ...character } = request.character;
   const { sequenceSelection: _completedSelection, ...completedCharacter } = completed.character;
   return _.isEqual(character, completedCharacter) && (request.skinId ?? '') === (completed.skinId ?? '');
-}
-
-function guessOutputFileWowhead(url: string) {
-  // extract npc name from ...npc=1234/name, handling expansion prefixes
-  const parts = url.split('#')[0].split('?')[0].split('/');
-  // Find the part that contains the category=id/name pattern
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const part = parts[i];
-    if (part.includes('=')) {
-      const npcName = (parts[i + 1] || parts[i]).split('=').pop();
-      return npcName;
-    }
-  }
-  return undefined;
-}
-
-function guessOutputFileLocalPath(path: string) {
-  // extract item name from creature\druidcat2\druidcat2_artifact3_green
-  return path.split('\\').pop()?.split('.')[0];
-}
-
-function guessOutputFileDisplayId(displayId: number) {
-  // get npc name from display id
-  return `creature-${displayId}`;
 }
