@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 
 	"github.com/pqhuy98/wow-converter/internal/formats/mdl/components"
 	imath "github.com/pqhuy98/wow-converter/internal/math"
 )
 
-func (mod *Modify) RecomputeNormals() *Modify {
+func (mod *Modify) RecomputeNormals(preserve ...*components.Geoset) *Modify {
 	const posEps = 1e-2
 	q := func(x float64) float64 {
 		v := math.Round(x/posEps) * posEps
@@ -26,6 +27,9 @@ func (mod *Modify) RecomputeNormals() *Modify {
 	positionToVertices := map[string][]*components.GeosetVertex{}
 
 	for _, geoset := range mod.MDL.Geosets {
+		if slices.Contains(preserve, geoset) {
+			continue
+		}
 		for _, vert := range geoset.Vertices {
 			vert.Normal = imath.Vector3{}
 			key := keyFromPosition(vert.Position)

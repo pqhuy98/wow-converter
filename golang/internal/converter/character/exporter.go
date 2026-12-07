@@ -292,7 +292,7 @@ func (e *CharacterExporter) postProcessModel(model *mdl.MDL, char Character, exp
 
 	concatenateAttackSequences(model)
 
-	model.Modify.RecomputeNormals()
+	model.Modify.RecomputeNormals(preserveCloakNormals(model)...)
 	model.Modify.OptimizeKeyFrames()
 	return model
 }
