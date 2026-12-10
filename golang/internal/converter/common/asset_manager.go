@@ -315,7 +315,7 @@ func (a *AssetManager) ExportModels(ctx context.Context, assetPath string) error
 			}
 			mdlModel := model.MDL
 			mdlModel.Modify.ReduceKeyFramesConservative()
-			if !model.TightBounds && mdlModel.Model.BoundsRadius > a.config.InfiniteExtentBoundRadiusThreshold {
+			if !model.TightBounds && exceedsBoundsPaddingThreshold(model, a.config.InfiniteExtentBoundRadiusThreshold) {
 				mdlModel.Modify.SetLargeBounds()
 			}
 			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -367,6 +367,31 @@ func (a *AssetManager) ExportModels(ctx context.Context, assetPath string) error
 		ansi.Yellowf("%.2f", durationS)+" s",
 		ansi.Grayf("%.2f", float64(writeCount)/durationS))
 	return nil
+}
+
+// Keep the padding cutoff based on distance from the origin. The exported
+// sphere has a different center and can be much smaller on off-center meshes.
+func exceedsBoundsPaddingThreshold(model *Model, threshold float64) bool {
+	m := model.MDL
+	if len(m.Geosets) == 0 || threshold < 0 {
+		return m.Model.BoundsRadius > threshold
+	}
+	var corner math.Vector3
+	for axis := range corner {
+		corner[axis] = max(stdmath.Abs(m.Model.MinimumExtent[axis]), stdmath.Abs(m.Model.MaximumExtent[axis]))
+	}
+	thresholdSquared := threshold * threshold
+	if math.V3Dot(corner, corner) <= thresholdSquared {
+		return false
+	}
+	for _, geoset := range m.Geosets {
+		for _, vertex := range geoset.Vertices {
+			if math.V3Dot(vertex.Position, vertex.Position) > thresholdSquared {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type blpConvertItem struct {

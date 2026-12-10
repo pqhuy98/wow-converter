@@ -418,58 +418,44 @@ func (m *MDL) SyncExtents() {
 	m.Geosets = filtered
 
 	for _, geoset := range m.Geosets {
-		min := imath.Vector3{stdmath.Inf(1), stdmath.Inf(1), stdmath.Inf(1)}
-		max := imath.Vector3{stdmath.Inf(-1), stdmath.Inf(-1), stdmath.Inf(-1)}
-		for _, v := range geoset.Vertices {
-			x, y, z := v.Position[0], v.Position[1], v.Position[2]
-			if x < min[0] {
-				min[0] = x
-			}
-			if y < min[1] {
-				min[1] = y
-			}
-			if z < min[2] {
-				min[2] = z
-			}
-			if x > max[0] {
-				max[0] = x
-			}
-			if y > max[1] {
-				max[1] = y
-			}
-			if z > max[2] {
-				max[2] = z
-			}
+		lo, hi := geoset.Vertices[0].Position, geoset.Vertices[0].Position
+		for _, vertex := range geoset.Vertices[1:] {
+			lo = imath.V3Min(lo, vertex.Position)
+			hi = imath.V3Max(hi, vertex.Position)
 		}
-		geoset.MinimumExtent = min
-		geoset.MaximumExtent = max
-		positions := make([]imath.Vector3, len(geoset.Vertices))
-		for i, v := range geoset.Vertices {
-			positions[i] = v.Position
-		}
-		geoset.BoundsRadius = calculateBoundRadius(positions)
+		geoset.MinimumExtent, geoset.MaximumExtent = lo, hi
 	}
 
 	if len(m.Geosets) > 0 {
 		modelMin := m.Geosets[0].MinimumExtent
 		modelMax := m.Geosets[0].MaximumExtent
-		maxRadius := m.Geosets[0].BoundsRadius
 		for _, geoset := range m.Geosets[1:] {
 			modelMin = imath.V3Min(modelMin, geoset.MinimumExtent)
 			modelMax = imath.V3Max(modelMax, geoset.MaximumExtent)
-			if geoset.BoundsRadius > maxRadius {
-				maxRadius = geoset.BoundsRadius
-			}
 		}
-		m.Model.MinimumExtent = modelMin
-		m.Model.MaximumExtent = modelMax
-		m.Model.BoundsRadius = maxRadius
+		// Warcraft III centers each culling sphere on that bound's extent midpoint.
+		modelCenter := imath.V3Mean(modelMin, modelMax)
+		var modelRadiusSquared float64
+		for _, geoset := range m.Geosets {
+			center := imath.V3Mean(geoset.MinimumExtent, geoset.MaximumExtent)
+			var radiusSquared float64
+			for _, vertex := range geoset.Vertices {
+				fromGeoset := imath.V3Sub(vertex.Position, center)
+				fromModel := imath.V3Sub(vertex.Position, modelCenter)
+				radiusSquared = max(radiusSquared, imath.V3Dot(fromGeoset, fromGeoset))
+				modelRadiusSquared = max(modelRadiusSquared, imath.V3Dot(fromModel, fromModel))
+			}
+			geoset.BoundsRadius = paddedBoundsRadius(radiusSquared, center)
+		}
+		m.Model.Bound = components.Bound{
+			MinimumExtent: modelMin,
+			MaximumExtent: modelMax,
+			BoundsRadius:  paddedBoundsRadius(modelRadiusSquared, modelCenter),
+		}
 	}
 
 	for i := range m.Sequences {
-		m.Sequences[i].MinimumExtent = components.CopyVector3(m.Model.MinimumExtent)
-		m.Sequences[i].MaximumExtent = components.CopyVector3(m.Model.MaximumExtent)
-		m.Sequences[i].BoundsRadius = m.Model.BoundsRadius
+		m.Sequences[i].Bound = m.Model.Bound
 	}
 }
 
@@ -555,13 +541,9 @@ func indentMDLLikeTS(input string) string {
 	return strings.Join(out, "\n")
 }
 
-func calculateBoundRadius(vertices []imath.Vector3) float64 {
-	maxDistance := 0.0
-	for _, v := range vertices {
-		distance := stdmath.Sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
-		if distance > maxDistance {
-			maxDistance = distance
-		}
-	}
-	return maxDistance
+func paddedBoundsRadius(radiusSquared float64, center imath.Vector3) float64 {
+	radius := stdmath.Sqrt(radiusSquared)
+	// Allow for four-decimal MDL formatting and the float32 midpoint in the game.
+	magnitude := max(radius, stdmath.Abs(center[0]), stdmath.Abs(center[1]), stdmath.Abs(center[2]))
+	return radius + max(0.00025, magnitude*0.000001)
 }
