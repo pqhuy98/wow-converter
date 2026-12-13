@@ -95,6 +95,7 @@ type ExportContext struct {
 	LocalModelSkinID     string
 	SequenceSelection    *directm2.SequenceSelection
 	ModelScale           *float64
+	bodyGeosetIDs        []int
 	resolvedBase         *CharacterData
 }
 

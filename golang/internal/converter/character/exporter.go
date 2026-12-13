@@ -54,6 +54,8 @@ type ExportOptions struct {
 	LocalModelSkinID string
 	// ModelScale preserves the final WoW-to-WC3 scale during animation-only exports.
 	ModelScale *float64
+	// BodyGeosetIDs selects base body sections after equipment defaults.
+	BodyGeosetIDs []int
 	// Prepared map appearances resolve once before conversion/deduplication.
 	resolvedBase *CharacterData
 }
@@ -91,6 +93,7 @@ func (e *CharacterExporter) ExportCharacter(ctx context.Context, char Character,
 	exportCtx := e.newExportContext(outputFile, char, skinID)
 	if len(opts) > 0 {
 		exportCtx.ModelScale = opts[0].ModelScale
+		exportCtx.bodyGeosetIDs = opts[0].BodyGeosetIDs
 		exportCtx.resolvedBase = opts[0].resolvedBase
 	}
 	exportCtx.ctx = ctx

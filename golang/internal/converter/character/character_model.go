@@ -35,6 +35,7 @@ func ExportCharacterAsMdl(ctx *ExportContext, metaData CharacterData, expansion 
 	}
 
 	rpcBody := prep.RPCParams
+	rpcBody.GeosetIDs = append(rpcBody.GeosetIDs, ctx.bodyGeosetIDs...)
 	rpcBody.ExcludeAnimationIDs = getExcludedAnimIDs(keepCinematic, attackTag)
 	if ctx.SequenceSelection != nil {
 		rpcBody.ExcludeAnimationIDs = nil
