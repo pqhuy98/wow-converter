@@ -58,7 +58,16 @@ export function activate(context: vscode.ExtensionContext) {
         const { webview } = panel;
         webview.options = { enableScripts: true, localResourceRoots: [dist] };
         let disposed = false;
+        const sendFocus = () => webview.postMessage({
+          kind: 'focus', active: panel.visible && vscode.window.state.focused,
+        });
+        const windowChanges = vscode.window.onDidChangeWindowState(sendFocus);
+        const panelChanges = panel.onDidChangeViewState(sendFocus);
         const messages = webview.onDidReceiveMessage(async (request: unknown) => {
+          if (request && typeof request === 'object' && 'kind' in request && request.kind === 'ready') {
+            await sendFocus();
+            return;
+          }
           if (!request || typeof request !== 'object' || !('id' in request) || typeof request.id !== 'number'
             || !('kind' in request)) return;
           const reply: { id: number; value?: ArrayBuffer; error?: string } = { id: request.id };
@@ -77,6 +86,8 @@ export function activate(context: vscode.ExtensionContext) {
         });
         panel.onDidDispose(() => {
           disposed = true;
+          windowChanges.dispose();
+          panelChanges.dispose();
           messages.dispose();
         });
         webview.html = viewerHtml(webview, dist, basename(file.fsPath), link.toString());

@@ -111,13 +111,14 @@ window.__sourceShot = async (view, reference, time) => {
   return canvas.toDataURL('image/png');
 };
 
-async function settleAssets() {
-  const started = performance.now();
+async function settleAssets(waitForFocus, now = () => performance.now()) {
+  const started = now();
   do {
+    if (waitForFocus) await waitForFocus();
     Module._gameloop(0);
     await new Promise((resolve) => setTimeout(resolve, 16));
-    if (performance.now() - started > 45000) throw new Error('Source assets did not finish loading');
-  } while (pending > 0 || performance.now() - activity < 750 || performance.now() - started < 750);
+    if (now() - started > 45000) throw new Error('Source assets did not finish loading');
+  } while (pending > 0 || performance.now() - activity < 750 || now() - started < 750);
 }
 
 function sourceCamera(reference) {

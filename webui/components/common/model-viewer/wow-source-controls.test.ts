@@ -4,7 +4,7 @@ import { createContext, runInContext } from 'node:vm';
 import { expect, test } from 'bun:test';
 
 test('WoW viewer matches orbit, ground move, pan, zoom and touch controls', async () => {
-  const context = createContext({ URL, URLSearchParams, performance });
+  const context = createContext({ URL, URLSearchParams, Event, EventTarget });
   runInContext(`
     const query = new URLSearchParams();
     const canvasEvents = {}, windowEvents = {};
@@ -13,22 +13,45 @@ test('WoW viewer matches orbit, ground move, pan, zoom and touch controls', asyn
     for(const name of ['onMousemove','onMouseButtonDown','onMouseButtonUp','onMouseWheel','onMouseenter','onMouseleave','onClickRequestPointerLock','onKeydown','onKeyPress','onKeyup']) GLFW[name]=()=>{};
     const elements = [];
     const canvas = {width:1000,height:600,style:{visibility:'hidden'},addEventListener:(name,fn)=>canvasEvents[name]=fn,removeEventListener:(name,fn,capture)=>removedNativeEvents.push([name,!!fn,capture])};
-    const window = {addEventListener:(name,fn)=>windowEvents[name]=fn,removeEventListener:(name,fn,capture)=>removedNativeEvents.push([name,!!fn,capture])};
+    const listeners = new EventTarget();
+    const window = {
+      addEventListener(name,fn) {
+        listeners.addEventListener(name,fn);
+        windowEvents[name]=event=>listeners.dispatchEvent(Object.assign(new Event(name),event));
+      },
+      removeEventListener(name,fn,capture) {
+        listeners.removeEventListener(name,fn,capture);
+        if(capture !== undefined) removedNativeEvents.push([name,!!fn,capture]);
+      }
+    };
     window.location={href:'http://localhost/wow-source/?model=effect.m2'};
     window.history={replaceState:(_state,_title,url)=>window.location.href=url.href};
     const skinReplacements=[];
     const setTextureReplacements=ids=>skinReplacements.push(ids);
-    const document = {title:'',head:{append(){}},body:{append(){}},documentElement:{dataset:{}},
+    let focused = true;
+    const document = {title:'',hidden:false,hasFocus:()=>focused,
+      addEventListener:(name,fn)=>windowEvents[name]=fn,removeEventListener:(name)=>delete windowEvents[name],
+      head:{append(){}},body:{append(){}},documentElement:{dataset:{}},
       getElementById:id=>elements.find(e=>e.id===id),
       createElement:tag=>{const element={tag,append(){},insertBefore(){},setAttribute(name,value){this[name]=value;},click(){this.onclick();}};elements.push(element);return element;}};
+    window.document=document;window.parent=window;
     const runtimeReady=true, runtimeAborted=false, failure='', failedAssets=[];
     const info={name:'effect.m2',skinId:'blue',skins:[{id:'blue',label:'Blue',textureReplacements:[101]},{id:'grey',label:'Grey',textureReplacements:[102]}],bounds:{Min:[-100,-100,-100],Max:[100,100,100]},viewerBounds:{Min:[-1,-1,0],Max:[1,1,2]},metadata:{sequences:[{index:0,animationID:0,wowName:'Stand',wowVariant:0}]}};
     let selected=info.metadata.sequences[0], camera;
     const ticks=[];
     const Module={_setAnimationId(){},_gameloop(dt){ticks.push(dt);},_setSceneSize(){}};
-    const settleAssets=async()=>{};
+    let suspendedMs=0, loadingClockChecks=[];
+    const performance={now:()=>suspendedMs};
+    const settleAssets=async(_waitForFocus, now)=>{
+      const before=now();
+      focused=false;windowEvents.blur();
+      suspendedMs+=60000;
+      focused=true;windowEvents.focus();
+      loadingClockChecks.push(now()-before);
+    };
     let scheduledFrame;
-    const requestAnimationFrame=fn=>{scheduledFrame=fn;};
+    const requestAnimationFrame=fn=>{scheduledFrame=fn;return 1;};
+    const cancelAnimationFrame=()=>{scheduledFrame=undefined;};
     const flushFrame=()=>scheduledFrame(performance.now());
     const cameraAdvances=[];
     const setCamera=(value,advance)=>{camera=value;cameraAdvances.push(advance);};
@@ -38,6 +61,12 @@ test('WoW viewer matches orbit, ground move, pan, zoom and touch controls', asyn
   const host = readFileSync(new URL('../../../../golang/internal/server/wowsource/assets/interactive.js', import.meta.url), 'utf8');
   runInContext(host, context);
   await runInContext('startViewer()', context);
+  expect(Array.from(runInContext('loadingClockChecks', context))).toEqual([0,0,0]);
+  runInContext('focused=false;windowEvents.blur()', context);
+  expect(runInContext('scheduledFrame', context)).toBeUndefined();
+  runInContext('document.hidden=true;focused=true;windowEvents.focus()', context);
+  expect(runInContext('scheduledFrame', context)).toBeUndefined();
+  runInContext('document.hidden=false;windowEvents.visibilitychange()', context);
   runInContext('flushFrame()', context);
   const simulate = (code: string) => runInContext(`${code};flushFrame()`, context);
   expect(runInContext('document.documentElement.dataset.viewerReady', context)).toBe('true');

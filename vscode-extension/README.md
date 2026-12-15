@@ -13,5 +13,5 @@ From the repository root, install the web UI dependencies using `bun install --c
 ```sh
 bun run check
 bun run package
-code --install-extension wow-converter-model-viewer-0.1.3.vsix
+code --install-extension wow-converter-model-viewer-0.1.4.vsix
 ```

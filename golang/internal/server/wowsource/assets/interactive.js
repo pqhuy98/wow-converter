@@ -7,20 +7,63 @@ function showViewerError(error) {
   document.documentElement.dataset.viewerError = String(error);
 }
 
+// The converter embeds this document in a same-origin iframe. The outer tab
+// can have focus before the user has clicked inside the canvas.
+function viewerFocusWindow() {
+  try { if (window.parent.document) return window.parent; } catch { /* External embed. */ }
+  return window;
+}
+
 async function startViewer() {
+  const owner = viewerFocusWindow();
+  const focused = () => !document.hidden && owner.document.hasFocus();
+  const focusEvents = (method, callback) => {
+    owner[method]('focus', callback);
+    owner[method]('blur', callback);
+    if (owner !== window) {
+      window[method]('focus', callback);
+      window[method]('blur', callback);
+    }
+    document[method]('visibilitychange', callback);
+  };
+  const waitForFocus = () => {
+    if (focused()) return;
+    return new Promise(resolve => {
+      const resume = () => {
+        if (!focused()) return;
+        focusEvents('removeEventListener', resume);
+        resolve();
+      };
+      focusEvents('addEventListener', resume);
+    });
+  };
+  // Browser timers can resume long after their requested delay when a tab is hidden.
+  let pausedAt = focused() ? undefined : performance.now();
+  let pausedTime = 0;
+  const trackLoadingFocus = () => {
+    if (!focused()) {
+      pausedAt ??= performance.now();
+    } else if (pausedAt !== undefined) {
+      pausedTime += performance.now() - pausedAt;
+      pausedAt = undefined;
+    }
+  };
+  focusEvents('addEventListener', trackLoadingFocus);
+  const loadingTime = () => (pausedAt ?? performance.now()) - pausedTime;
   document.title = 'WoW Viewer';
   const style = document.createElement('style');
   style.textContent = '#viewer-toolbar{position:absolute;top:12px;left:12px;display:flex;gap:8px;align-items:center;font:14px system-ui;color:white}#viewer-toolbar button,#viewer-toolbar select{background:#333;color:white;border:1px solid #666;border-radius:5px;padding:8px}#viewer-status{position:absolute;top:60px;left:12px;color:white;font:14px system-ui;max-width:80%}#viewer-help{position:absolute;bottom:12px;left:12px;color:#ddd;font:13px system-ui;pointer-events:none}canvas{touch-action:none}';
   document.head.append(style);
   const status = document.createElement('div'); status.id = 'viewer-status'; status.textContent = 'Loading WoW model…'; document.body.append(status);
-  const started = performance.now();
+  const started = loadingTime();
   while (!runtimeReady) {
     if (failure) throw new Error(failure);
-    if (performance.now() - started > 60000) throw new Error('WoW renderer did not finish loading');
+    if (loadingTime() - started > 60000) throw new Error('WoW renderer did not finish loading');
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   disableNativeControls();
-  await settleAssets();
+  await settleAssets(waitForFocus, loadingTime);
+  await waitForFocus();
   if (failedAssets.length) throw new Error('Failed source assets: ' + failedAssets.join(', '));
   if (selected) Module._setAnimationId(selected.animationID);
   const toolbar = document.createElement('div'); toolbar.id = 'viewer-toolbar';
@@ -68,7 +111,8 @@ async function startViewer() {
   reset.onclick = () => { orbit.horizontalAngle = 0; orbit.verticalAngle = Math.PI / 6; orbit.distance = Math.max(200 / 56, Math.min(1000 / 56, radius * 5)); orbit.target = [(bounds.Min[0] + bounds.Max[0]) / 2, (bounds.Min[1] + bounds.Max[1]) / 2, 0]; updateCamera(); };
   reset.click();
   // Native post-load framing can arrive after the first camera application.
-  await settleAssets();
+  await settleAssets(waitForFocus, loadingTime);
+  await waitForFocus();
   reset.click();
   const rotate = (dx, dy) => { orbit.horizontalAngle -= dx * Math.PI / 360; orbit.verticalAngle = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, orbit.verticalAngle + dy * Math.PI / 360)); };
   const normalize = vector => { const length = Math.hypot(...vector); return length ? vector.map(v => v / length) : [0, 0, 0]; };
@@ -104,7 +148,10 @@ async function startViewer() {
   canvas.addEventListener('touchend', touchStart, { passive: false });
   window.addEventListener('resize', () => { canvas.width = Math.max(1, innerWidth); canvas.height = Math.max(1, innerHeight); Module._setSceneSize(canvas.width, canvas.height); updateCamera(); });
   let previous = performance.now();
+  let frameId;
   const frame = now => {
+    frameId = undefined;
+    if (!focused()) return;
     if (runtimeAborted) { showViewerError(failure); return; }
     // A rejected browser graphics promise need not abort the native renderer.
     try {
@@ -119,20 +166,35 @@ async function startViewer() {
       Module._gameloop(dt);
     }
     catch (error) { showViewerError(error); return; }
-    previous = now; requestAnimationFrame(frame);
+    previous = now; frameId = requestAnimationFrame(frame);
+  };
+  const syncPlayback = () => {
+    if (focused()) {
+      if (frameId === undefined && !runtimeAborted) {
+        previous = performance.now();
+        frameId = requestAnimationFrame(frame);
+      }
+    } else if (frameId !== undefined) {
+      cancelAnimationFrame(frameId);
+      frameId = undefined;
+    }
   };
   // Prime the native render pipeline with the final default camera before
   // revealing the canvas. Loading/autofit frames must never become visible.
   // A newly textured model can complete native scene setup on positive-time
   // updates, after zero-time asset polling has already gone idle.
   for (let i = 0; i < 5; i++) Module._gameloop(0.0002);
-  await settleAssets();
+  await settleAssets(waitForFocus, loadingTime);
+  await waitForFocus();
   setCamera(pendingCamera, false);
   pendingCamera = undefined;
   Module._gameloop(0.0002);
   for (let i = 0; i < 5; i++) Module._gameloop(0);
   canvas.style.visibility = 'visible';
-  status.textContent = ''; document.documentElement.dataset.viewerReady = 'true'; requestAnimationFrame(frame);
+  status.textContent = ''; document.documentElement.dataset.viewerReady = 'true';
+  focusEvents('removeEventListener', trackLoadingFocus);
+  focusEvents('addEventListener', syncPlayback);
+  syncPlayback();
 }
 
 function disableNativeControls() {

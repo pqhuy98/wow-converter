@@ -13,7 +13,7 @@ import ModelViewer from '@pqhuy98/mdx-m3-viewer/dist/cjs/viewer/viewer';
 import { vec3 } from 'gl-matrix';
 import { Download, ExternalLink, Mouse } from 'lucide-react';
 import {
-  useEffect, useMemo, useRef, useState,
+  useEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -47,6 +47,7 @@ interface ModelViewerProps {
   /** When unchanged across reloads (e.g. skin swap), orbit camera is preserved. */
   cameraSessionKey?: string
   alwaysFullscreen?: boolean
+  hostWindowFocused?: boolean
   source?: 'export' | 'browse'
   /** Headless capture: hide chrome, frame the model, set `dataset.viewerReady` when drawn. */
   shot?: boolean
@@ -75,9 +76,22 @@ function formatLoadedSize(bytes: number): string {
 const MAX_DISTANCE = 2000000;
 const FAR_CLIP_PLANE = 100_000_000;
 
+function subscribeToFocus(update: () => void) {
+  window.addEventListener('focus', update);
+  window.addEventListener('blur', update);
+  document.addEventListener('visibilitychange', update);
+  return () => {
+    window.removeEventListener('focus', update);
+    window.removeEventListener('blur', update);
+    document.removeEventListener('visibilitychange', update);
+  };
+}
+
 export default function ModelViewerUi({
-  modelPath, wowModelPath, wowSkinId, modelRevision, cameraSessionKey, alwaysFullscreen, source, shot, shotSequence, onSequenceChange, animationHeaderAction, animationList, canvasOverlay, playbackSelection, localFiles,
+  modelPath, wowModelPath, wowSkinId, modelRevision, cameraSessionKey, alwaysFullscreen, hostWindowFocused, source, shot, shotSequence, onSequenceChange, animationHeaderAction, animationList, canvasOverlay, playbackSelection, localFiles,
 }: ModelViewerProps) {
+  const renderActive = useSyncExternalStore(subscribeToFocus,
+    () => !document.hidden && (hostWindowFocused ?? document.hasFocus()), () => false);
   const serverConfig = useServerConfig();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
@@ -266,6 +280,14 @@ export default function ModelViewerUi({
       }
     });
 
+    const canvas = canvasRef.current;
+    const preventMenu = (event: Event) => event.preventDefault();
+    canvas.addEventListener('contextmenu', preventMenu);
+    return () => canvas.removeEventListener('contextmenu', preventMenu);
+  }, [canvasRef.current]);
+
+  useEffect(() => {
+    if (!viewer || !renderActive) return undefined;
     let animationFrameId: number;
     let lastTime = performance.now();
     const step = () => {
@@ -275,12 +297,9 @@ export default function ModelViewerUi({
       viewer.updateAndRender(dt);
       animationFrameId = requestAnimationFrame(step);
     };
-    step();
-    canvasRef.current.addEventListener('contextmenu', (e) => e.preventDefault());
-    return () => {
-      if (animationFrameId) cancelAnimationFrame(animationFrameId);
-    };
-  }, [canvasRef.current]);
+    animationFrameId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(animationFrameId);
+  }, [viewer, renderActive]);
 
   useEffect(() => {
     if (!modelPath || !canvasRef.current || !viewer) return undefined;
@@ -752,12 +771,14 @@ export default function ModelViewerUi({
         const liveInst = instanceRef.current;
         if (!liveScene || !liveInst || !Number.isFinite(seconds) || seconds < 0 || seconds > 120) throw new Error('Invalid particle capture time');
         settleShotPose(liveScene, liveInst, 0, seconds);
+        viewer?.updateAndRender(0);
       };
       window.__shotView = (name: string, reference?: ShotCameraReference) => {
         const liveScene = sceneRef.current;
         const liveInst = instanceRef.current;
         if (!liveScene || !liveInst) return '';
         applyShotView(liveScene, liveInst, name, shotExtentsRef.current, reference);
+        viewer?.updateAndRender(0);
         document.documentElement.dataset.viewerView = name;
         return name;
       };
@@ -803,6 +824,7 @@ export default function ModelViewerUi({
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       });
       if (cancelled || live == null || instanceRef.current !== live) return;
+      viewer.updateAndRender(0);
       shotPoseRef.current = { inst: live, seq: currentSeq };
       document.documentElement.dataset.viewerSequence = sequences[currentSeq]?.name ?? '';
       document.documentElement.dataset.viewerReady = '1';
@@ -816,6 +838,7 @@ export default function ModelViewerUi({
 
   // Keep a live progress percentage for the active sequence
   useEffect(() => {
+    if (!renderActive) return undefined;
     let raf = 0;
     const tick = () => {
       const inst = instanceRef.current;
@@ -837,7 +860,7 @@ export default function ModelViewerUi({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [sequences, currentSeq]);
+  }, [sequences, currentSeq, renderActive]);
 
   const [isFullscreen, setIsFullscreen] = useState(alwaysFullscreen ?? false);
   const scrollPositionRef = useRef<{ x: number; y: number } | null>(null);

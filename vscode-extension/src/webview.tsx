@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import ModelViewer from '@wow-converter/model-viewer';
 
 type Request = { kind: 'read'; path: string } | { kind: 'copy'; text: string };
 type Reply = { id: number; value?: ArrayBuffer; error?: string };
 
-declare function acquireVsCodeApi(): { postMessage(message: Request & { id: number }): void };
+declare function acquireVsCodeApi(): { postMessage(message: (Request & { id: number }) | { kind: 'ready' }): void };
 
 const api = acquireVsCodeApi();
 const pending = new Map<number, (reply: Reply) => void>();
@@ -31,6 +31,15 @@ function send(request: Request): Promise<ArrayBuffer | undefined> {
 
 function Viewer({ model, link }: { model: string; link: string }) {
   const [error, setError] = useState('');
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const onMessage = ({ data }: MessageEvent) => {
+      if (data?.kind === 'focus') setActive(data.active === true);
+    };
+    window.addEventListener('message', onMessage);
+    api.postMessage({ kind: 'ready' });
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
   const localFiles = useMemo(() => ({
     async read(path: string) {
       const data = await send({ kind: 'read', path });
@@ -46,7 +55,7 @@ function Viewer({ model, link }: { model: string; link: string }) {
 
   return (
     <div className="relative h-screen w-screen bg-background">
-      <ModelViewer modelPath={model} localFiles={localFiles} alwaysFullscreen />
+      <ModelViewer modelPath={model} localFiles={localFiles} hostWindowFocused={active} alwaysFullscreen />
       {error && (
         <div className="fixed top-16 left-2 right-2 z-[60] rounded-md bg-destructive p-3 text-destructive-foreground" role="alert">
           {error}
