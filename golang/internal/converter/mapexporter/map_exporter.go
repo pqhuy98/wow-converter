@@ -266,7 +266,7 @@ func (e *MapExporter) ExportTerrainsDoodads(ctx context.Context, outputDir strin
 			if p != "" {
 				usedTextures = append(usedTextures, p)
 				limit := e.MapExportConfig.Doodads.MaxTextureSize
-				if model.TightBounds {
+				if model.ADTChunk {
 					limit = 0 // ADT chunks retain the terrain bake resolution.
 				}
 				am.SetTextureMaxSize(p, limit)

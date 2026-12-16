@@ -123,7 +123,7 @@ func splitAdtModel(source, visual *common.Model, perSide int) []adtChunk {
 		stem := strings.TrimSuffix(strings.TrimSuffix(visual.RelativePath, ".mdx"), ".mdl")
 		name := fmt.Sprintf("%s-chunks-v1-%dx%d-%02d-%02d", stem, perSide, perSide, index%perSide, index/perSide)
 		fork.Model.Name = name
-		chunks = append(chunks, adtChunk{center: center, model: &common.Model{RelativePath: name, MDL: fork, AlwaysExport: true, TightBounds: true}})
+		chunks = append(chunks, adtChunk{center: center, model: &common.Model{RelativePath: name, MDL: fork, AlwaysExport: true, ADTChunk: true}})
 	}
 	return chunks
 }

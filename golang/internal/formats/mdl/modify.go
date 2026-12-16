@@ -28,35 +28,6 @@ func (mod *Modify) OptimizeAll() *Modify {
 	return mod
 }
 
-func (mod *Modify) SetLargeBounds() *Modify {
-	mod.MDL.BoundsOverriden = func(obj *components.Bound) {
-		for i := 0; i < 3; i++ {
-			absMin := obj.MinimumExtent[i]
-			if absMin < 0 {
-				absMin = -absMin
-			}
-			absMax := obj.MaximumExtent[i]
-			if absMax < 0 {
-				absMax = -absMax
-			}
-			abs := absMin
-			if absMax > abs {
-				abs = absMax
-			}
-			obj.MinimumExtent[i] = -abs * 3
-			obj.MaximumExtent[i] = abs * 3
-		}
-		maxVal := obj.MaximumExtent[0]
-		for i := 1; i < 3; i++ {
-			if obj.MaximumExtent[i] > maxVal {
-				maxVal = obj.MaximumExtent[i]
-			}
-		}
-		obj.BoundsRadius = maxVal
-	}
-	return mod
-}
-
 func (mod *Modify) SetInfiniteBounds() *Modify {
 	mod.MDL.BoundsOverriden = func(obj *components.Bound) {
 		for i := 0; i < 3; i++ {

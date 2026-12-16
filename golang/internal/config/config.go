@@ -6,16 +6,15 @@ import (
 
 // Config holds output and conversion options for an export.
 type Config struct {
-	TextureBaking                      TextureBakingOptions
-	ExportAssetDir                     string
-	AssetPrefix                        string
-	RawModelScaleUp                    float64
-	OverrideModels                     bool
-	OverrideTextures                   bool
-	MDX                                bool
-	InfiniteExtentBoundRadiusThreshold float64
-	IsBulkExport                       bool
-	MaxTextureSize                     int
+	TextureBaking    TextureBakingOptions
+	ExportAssetDir   string
+	AssetPrefix      string
+	RawModelScaleUp  float64
+	OverrideModels   bool
+	OverrideTextures bool
+	MDX              bool
+	IsBulkExport     bool
+	MaxTextureSize   int
 }
 
 // TextureBakingOptions is request-scoped. Baking is off until Enabled is set.
@@ -44,12 +43,11 @@ func (o TextureBakingOptions) ResolutionFactor() float64 {
 // DefaultConfig returns converter defaults (asset dir from env or repo .cache/wow-export).
 func DefaultConfig() Config {
 	return Config{
-		AssetPrefix:                        "wow",
-		MDX:                                true,
-		InfiniteExtentBoundRadiusThreshold: 2000,
-		RawModelScaleUp:                    56,
-		OverrideModels:                     true,
-		OverrideTextures:                   false,
-		ExportAssetDir:                     workspace.DefaultExportDir(),
+		AssetPrefix:      "wow",
+		MDX:              true,
+		RawModelScaleUp:  56,
+		OverrideModels:   true,
+		OverrideTextures: false,
+		ExportAssetDir:   workspace.DefaultExportDir(),
 	}
 }
